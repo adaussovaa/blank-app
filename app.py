@@ -3,6 +3,7 @@ import pandas as pd
 from io import BytesIO
 st.set_page_config(page_title='AI Consolidation Workbench', layout='wide')
 if 'config' not in st.session_state: st.session_state.config={}
+if 'uploaded_data' not in st.session_state: st.session_state.uploaded_data={}
 if 'adjustments' not in st.session_state: st.session_state.adjustments=[]
 if 'months_actual' not in st.session_state: st.session_state.months_actual=9
 if 'months_plan' not in st.session_state: st.session_state.months_plan=3
@@ -32,51 +33,52 @@ elif page=='New Consolidation':
  if st.session_state.config: st.json(st.session_state.config)
 elif page=='Upload Data':
  st.title('Upload Data')
- st.warning('Only use fictional data in this public prototype.')
- st.subheader('Actual + Plan period split')
- year=st.number_input('Reporting year',min_value=2000,max_value=2100,value=2026,step=1)
+ st.warning('Use synthetic data only. Uploaded data is held in the current browser session, not saved permanently.')
+ year=st.number_input('Reporting year',2000,2100,2026)
  c1,c2=st.columns(2)
- actual_months=c1.number_input('Number of Actual months',min_value=0,max_value=12,value=st.session_state.months_actual,step=1)
- plan_months=c2.number_input('Number of Plan months',min_value=0,max_value=12,value=st.session_state.months_plan,step=1)
- st.session_state.months_actual=int(actual_months)
- st.session_state.months_plan=int(plan_months)
- valid_split=(actual_months+plan_months==12)
- if not valid_split: st.error('Actual months + Plan months must equal 12 for this full-year MVP.')
- else:
-  st.success(f'Actual: Jan–{pd.Timestamp(int(year),int(actual_months),1):%b} ({actual_months} months)' if actual_months else 'Actual: none')
-  st.info(f'Plan: remaining {plan_months} month(s), through December.' if plan_months else 'Plan: none')
- st.subheader('Combined Actual + Plan file')
- st.caption('One Excel/CSV file. Required columns: Period (YYYY-MM), Scenario (Actual or Plan), Entity, Account, Currency, Amount. Optional: Project, IC Partner.')
- combined=st.file_uploader('Upload combined Actual + Plan',type=['xlsx','csv'],key='combined_actual_plan')
- if combined:
-  try:
-   df=pd.read_csv(combined) if combined.name.lower().endswith('.csv') else pd.read_excel(combined)
-   st.dataframe(df.head(40),use_container_width=True)
-   required={'Period','Scenario','Entity','Account','Currency','Amount'}
-   missing=required-set(df.columns)
-   if missing: st.error('Missing required columns: '+', '.join(sorted(missing)))
-   elif not valid_split: st.error('Correct the month split before validation.')
-   else:
-    expected={f'{int(year)}-{m:02d}': ('Actual' if m<=actual_months else 'Plan') for m in range(1,13)}
-    period=df['Period'].astype(str).str.strip().str[:7]
-    scenario=df['Scenario'].astype(str).str.strip().str.lower()
-    bad=~period.isin(expected) | (scenario!=period.map(expected).str.lower())
-    numeric=pd.to_numeric(df['Amount'],errors='coerce')
-    bad=bad | numeric.isna()
-    if bad.any(): st.error(f'{int(bad.sum())} row(s) have a period/scenario mismatch, invalid period, or nonnumeric amount.'); st.dataframe(df.loc[bad].head(30))
-    else: st.success(f'{len(df)} rows passed basic period, scenario and amount checks (not consolidated).')
-  except Exception as exc: st.error(f'Could not read file: {exc}')
- for kind in ['Account mapping','Hierarchy','FX rates']:
-  with st.expander(kind,expanded=kind=='Actual'):
-   f=st.file_uploader('Upload Excel or CSV',type=['xlsx','csv'],key='upload_'+kind)
-   if f:
-    try:
-     df=pd.read_csv(f) if f.name.lower().endswith('.csv') else pd.read_excel(f)
-     st.write(f'{len(df)} rows loaded for preview')
-     st.dataframe(df.head(30),use_container_width=True)
-    except Exception as exc: st.error(f'Could not read file: {exc}')
+ actual=c1.number_input('Actual months (from January)',0,12,9)
+ plan=c2.number_input('Plan months (through December)',0,12,3)
+ if actual+plan!=12: st.error('Actual and Plan months must total 12.')
+ names={'Combined Actual + Plan':'combined','Account mapping':'mapping','Hierarchy':'hierarchy','FX rates':'fx'}
+ selected={}
+ for label,key in names.items():
+  selected[key]=st.file_uploader(label,type=['xlsx','csv'],key='file_'+key)
+ if st.button('Upload and confirm data',type='primary'):
+  if actual+plan!=12: st.error('Correct the month split first.')
+  elif not all(selected.values()): st.error('Please select all four files before confirming.')
+  else:
+   try:
+    data={key:(pd.read_csv(f,dtype={'Account':str}) if f.name.lower().endswith('.csv') else pd.read_excel(f,dtype={'Account':str})) for key,f in selected.items()}
+    req={'combined':{'Period','Scenario','Entity','Account','Currency','Amount'},'mapping':{'Account','P&L line'},'hierarchy':{'Unit','Parent'},'fx':{'Period','Currency','Rate'}}
+    errors=[]
+    for key,columns in req.items():
+     missing=columns-set(data[key].columns)
+     if missing: errors.append(f'{key}: missing {", ".join(sorted(missing))}')
+    if not errors:
+     df=data['combined']
+     expected={f'{int(year)}-{m:02d}':('Actual' if m<=actual else 'Plan') for m in range(1,13)}
+     periods=df['Period'].astype(str).str.strip().str[:7]
+     wrong=~periods.isin(expected) | (df['Scenario'].astype(str).str.strip().str.lower()!=periods.map(expected).str.lower())
+     if wrong.any(): errors.append(f'{int(wrong.sum())} rows have incorrect period/scenario assignment.')
+     if pd.to_numeric(df['Amount'],errors='coerce').isna().any(): errors.append('Combined file has invalid amounts.')
+    if errors:
+     for error in errors: st.error(error)
+    else:
+     st.session_state.uploaded_data=data
+     st.session_state.upload_meta={'year':int(year),'actual_months':int(actual),'plan_months':int(plan)}
+     st.success('All four datasets confirmed and available on the Rules and P&L pages in this session.')
+   except Exception as exc: st.error(f'Upload failed: {exc}')
+ if st.session_state.uploaded_data:
+  st.subheader('Confirmed uploads')
+  for label,key in names.items(): st.write(f'{label}: {len(st.session_state.uploaded_data[key])} rows')
+  st.dataframe(st.session_state.uploaded_data['combined'].head(30),use_container_width=True)
 elif page=='Consolidation Rules':
  st.title('Consolidation Rules')
+ if st.session_state.uploaded_data:
+  st.success('Confirmed upload available for review.')
+  for label,key in [('Account mapping','mapping'),('Hierarchy','hierarchy'),('FX rates','fx')]:
+   with st.expander('Imported '+label): st.dataframe(st.session_state.uploaded_data[key],use_container_width=True)
+ else: st.info('Confirm the four files on Upload Data first.')
  t=st.tabs(['Mapping','Hierarchy','FX','IC','Manual adjustments'])
  with t[0]: st.data_editor(pd.DataFrame([{'Account':'4000','P&L line':'Revenue'},{'Account':'5000','P&L line':'COGS'}]),num_rows='dynamic',key='mapping_editor')
  with t[1]: st.data_editor(pd.DataFrame([{'Unit':'Project A','Parent':'Division A'}]),num_rows='dynamic',key='hierarchy_editor')
@@ -98,7 +100,15 @@ elif page=='Consolidation Rules':
  st.warning('Rules are illustrative and do not yet drive calculations.')
 elif page=='Consolidated P&L':
  st.title('Consolidated P&L')
- st.warning('Fictional demonstration figures, NOT a calculated consolidation.')
+ st.warning('The table below is illustrative, NOT a calculated consolidation.')
+ if st.session_state.uploaded_data:
+  raw=st.session_state.uploaded_data['combined'].copy()
+  raw['Amount']=pd.to_numeric(raw['Amount'])
+  st.subheader('Imported source balances (before FX and eliminations)')
+  st.caption('Amounts are in their original currencies; different currencies must not be summed together.')
+  summary=raw.groupby(['Scenario','Currency','Account'],dropna=False,as_index=False)['Amount'].sum()
+  st.dataframe(summary,use_container_width=True,hide_index=True)
+ else: st.info('No confirmed uploads yet. Use Upload Data → Upload and confirm data.')
  st.selectbox('Scenario',['Actual + Plan'])
  data=[('Revenue',1500,-200,10),('COGS',-900,180,-5),('Gross profit',600,-20,5),('OPEX',-300,0,-15),('EBITDA',300,-20,-10)]
  df=pd.DataFrame(data,columns=['P&L line','Unconsolidated','IC','Manual adjustment'])

@@ -1,10 +1,7 @@
-# AI Consolidation Workbench v0.2 (front-end)
+# AI Consolidation Workbench v0.3
+Upload Data now has an **Upload and confirm data** button. Select all four files, choose the 9 Actual + 3 Plan month split, and click the button. After basic validation, all four dataframes are kept in Streamlit session state for the Rules and P&L pages. Rules displays the uploaded tables. P&L shows imported source balances by account, scenario and currency, but **does not calculate consolidated results**. The older illustrative P&L remains explicitly marked illustrative.
 
-Changes: Management is the only selectable consolidation type/framework. Accounting, IFRS and IFRS + management adjustments are visibly unavailable. Scenario is Actual + Plan only. Upload Data first asks for Actual and Plan month counts, which must sum to 12, then accepts a single combined Excel/CSV file with `Period`, `Scenario`, `Entity`, `Account`, `Currency`, `Amount` columns. Period uses `YYYY-MM`, with Actual months starting in January and Plan covering the remaining months. Basic row checks are included. Mapping, hierarchy and FX files remain separate.
+## Deployment
+Replace `app.py` and `requirements.txt` in your GitHub repository and commit. Keep only `requirements.txt` as the dependency configuration, as discussed earlier. Refresh your Streamlit app.
 
-## Update your deployed Streamlit app
-1. Extract this ZIP.
-2. In GitHub, replace `app.py` and `requirements.txt` in the repository root.
-3. Commit changes and refresh Streamlit after it redeploys.
-
-**UI prototype only:** Uploaded files are previewed and checked, not consolidated. P&L figures are fictional. AI is not connected. Use synthetic data only.
+This is session-only storage, not a database. Data may disappear after restart or session expiry. Use synthetic data only.
